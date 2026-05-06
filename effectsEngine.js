@@ -7,7 +7,25 @@
 
     PERF_BUDGET_MS: 25,
     PERF_BUDGET_FRAMES: 10,
-    PERF_DEGRADE: 0.5
+    PERF_DEGRADE: 0.5,
+
+    CHIDORI_DURATION: 1.2,
+    CHIDORI_FADE_IN: 0.08,
+    CHIDORI_FADE_OUT: 0.2,
+    CHIDORI_BOLTS_MIN: 2,
+    CHIDORI_BOLTS_MAX: 4,
+    CHIDORI_BOLT_DEPTH: 4,
+    CHIDORI_BOLT_JITTER: 0.2,
+    CHIDORI_BOLT_LEN_MIN: 90,
+    CHIDORI_BOLT_LEN_MAX: 160,
+    CHIDORI_GLOW_WIDTH: 6,
+    CHIDORI_CORE_WIDTH: 1.5,
+    CHIDORI_GLOW_COLOR: '#44aaff',
+    CHIDORI_CORE_COLOR: '#ffffff',
+    CHIDORI_SPARK_RATE: 30,
+    CHIDORI_SPARK_LIFE: 0.5,
+    CHIDORI_SPARK_HUE_LO: 200,
+    CHIDORI_SPARK_HUE_HI: 220
   };
 
   // ---------- Particle pool ----------
@@ -133,6 +151,131 @@
     }
     lastFrameMs = now;
   }
+
+  // ---------- Chidori (lightning blue) ----------
+  // Recursive midpoint displacement: split each segment in half, push the
+  // midpoint perpendicular to the segment by ± segLen * jitter, recurse.
+  // Four levels gives 17 points per bolt — enough to look jagged without
+  // sub-pixel noise.
+  function midpointPath(x0, y0, x1, y1, depth, jitter) {
+    let pts = [{ x: x0, y: y0 }, { x: x1, y: y1 }];
+    for (let d = 0; d < depth; d++) {
+      const next = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const mx = (a.x + b.x) * 0.5;
+        const my = (a.y + b.y) * 0.5;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const segLen = Math.sqrt(dx * dx + dy * dy);
+        if (segLen > 1e-3) {
+          const nx = -dy / segLen;
+          const ny = dx / segLen;
+          const j = (Math.random() - 0.5) * segLen * jitter;
+          next.push({ x: mx + nx * j, y: my + ny * j });
+        } else {
+          next.push({ x: mx, y: my });
+        }
+        next.push(b);
+      }
+      pts = next;
+    }
+    return pts;
+  }
+
+  const chidori = {
+    active: false,
+    anchor: { x: 0, y: 0 },
+    age: 0,
+    sparkAccum: 0,
+
+    start(anchor) {
+      chidori.active = true;
+      chidori.anchor.x = anchor.x;
+      chidori.anchor.y = anchor.y;
+      chidori.age = 0;
+      chidori.sparkAccum = 0;
+    },
+
+    update(dt) {
+      chidori.age += dt;
+      if (chidori.age >= CONFIG.CHIDORI_DURATION) {
+        chidori.active = false;
+        return;
+      }
+      // Spawn radial sparks at the configured rate, scaled by perf guard.
+      chidori.sparkAccum += dt * CONFIG.CHIDORI_SPARK_RATE * sparkRateScale;
+      while (chidori.sparkAccum >= 1) {
+        chidori.sparkAccum -= 1;
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 40 + Math.random() * 80;
+        const hue = CONFIG.CHIDORI_SPARK_HUE_LO +
+          Math.random() * (CONFIG.CHIDORI_SPARK_HUE_HI - CONFIG.CHIDORI_SPARK_HUE_LO);
+        spawnParticle({
+          x: chidori.anchor.x + Math.cos(angle) * 4,
+          y: chidori.anchor.y + Math.sin(angle) * 4,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: CONFIG.CHIDORI_SPARK_LIFE * (0.6 + Math.random() * 0.6),
+          hue: hue,
+          size: 1 + Math.random() * 1.5,
+          drag: 1.5,
+          kind: 'spark'
+        });
+      }
+    },
+
+    render(ctx) {
+      const age = chidori.age;
+      const dur = CONFIG.CHIDORI_DURATION;
+      const fadeIn = Math.min(1, age / CONFIG.CHIDORI_FADE_IN);
+      const fadeOut = age > (dur - CONFIG.CHIDORI_FADE_OUT)
+        ? Math.max(0, (dur - age) / CONFIG.CHIDORI_FADE_OUT)
+        : 1;
+      const alpha = fadeIn * fadeOut;
+      if (alpha <= 0) return;
+
+      const range = CONFIG.CHIDORI_BOLTS_MAX - CONFIG.CHIDORI_BOLTS_MIN + 1;
+      const bolts = CONFIG.CHIDORI_BOLTS_MIN + Math.floor(Math.random() * range);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      const ax = chidori.anchor.x;
+      const ay = chidori.anchor.y;
+      const lenRange = CONFIG.CHIDORI_BOLT_LEN_MAX - CONFIG.CHIDORI_BOLT_LEN_MIN;
+
+      for (let b = 0; b < bolts; b++) {
+        const angle = Math.random() * Math.PI * 2;
+        const len = CONFIG.CHIDORI_BOLT_LEN_MIN + Math.random() * lenRange;
+        const x1 = ax + Math.cos(angle) * len;
+        const y1 = ay + Math.sin(angle) * len;
+        const path = midpointPath(
+          ax, ay, x1, y1,
+          CONFIG.CHIDORI_BOLT_DEPTH, CONFIG.CHIDORI_BOLT_JITTER
+        );
+
+        ctx.beginPath();
+        ctx.moveTo(path[0].x, path[0].y);
+        for (let i = 1; i < path.length; i++) ctx.lineTo(path[i].x, path[i].y);
+
+        ctx.strokeStyle = CONFIG.CHIDORI_GLOW_COLOR;
+        ctx.globalAlpha = 0.3 * alpha;
+        ctx.lineWidth = CONFIG.CHIDORI_GLOW_WIDTH;
+        ctx.stroke();
+
+        ctx.strokeStyle = CONFIG.CHIDORI_CORE_COLOR;
+        ctx.globalAlpha = 0.9 * alpha;
+        ctx.lineWidth = CONFIG.CHIDORI_CORE_WIDTH;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  };
+  effects.chidori = chidori;
 
   // ---------- Public API ----------
   function init(c) {
