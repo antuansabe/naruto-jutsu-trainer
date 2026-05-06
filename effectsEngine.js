@@ -25,7 +25,19 @@
     CHIDORI_SPARK_RATE: 30,
     CHIDORI_SPARK_LIFE: 0.5,
     CHIDORI_SPARK_HUE_LO: 200,
-    CHIDORI_SPARK_HUE_HI: 220
+    CHIDORI_SPARK_HUE_HI: 220,
+
+    RASENGAN_DURATION: 1.5,
+    RASENGAN_BURST: 0.25,
+    RASENGAN_RING_COUNT: 80,
+    RASENGAN_RADIUS: 60,
+    RASENGAN_OMEGA: 6,
+    RASENGAN_TRAIL: 4,
+    RASENGAN_PULSE_AMP: 0.05,
+    RASENGAN_PULSE_FREQ: 8,
+    RASENGAN_HUE: 190,
+    RASENGAN_BURST_SPEED_MIN: 200,
+    RASENGAN_BURST_SPEED_MAX: 400
   };
 
   // ---------- Particle pool ----------
@@ -276,6 +288,141 @@
     }
   };
   effects.chidori = chidori;
+
+  // ---------- Rasengan (energy spiral) ----------
+  // A ring of orbiters around the anchor, each leaving a short fading trail.
+  // Bright radial-gradient core pulses subtly. When the timeline ends, the
+  // ring "bursts": each orbiter's tangential velocity is converted to a
+  // radial velocity and handed off to the shared particle pool, so the ring
+  // explodes outward and decays through the pool's normal lifetime path.
+  const rasengan = {
+    active: false,
+    anchor: { x: 0, y: 0 },
+    age: 0,
+    bursting: false,
+    ring: [],
+
+    start(anchor) {
+      rasengan.active = true;
+      rasengan.anchor.x = anchor.x;
+      rasengan.anchor.y = anchor.y;
+      rasengan.age = 0;
+      rasengan.bursting = false;
+      rasengan.ring.length = 0;
+      const n = CONFIG.RASENGAN_RING_COUNT;
+      for (let i = 0; i < n; i++) {
+        rasengan.ring.push({
+          angle: (i / n) * Math.PI * 2,
+          radius: CONFIG.RASENGAN_RADIUS * (0.85 + Math.random() * 0.3),
+          omega: CONFIG.RASENGAN_OMEGA * (0.9 + Math.random() * 0.2),
+          trail: []
+        });
+      }
+    },
+
+    update(dt) {
+      rasengan.age += dt;
+      const main = CONFIG.RASENGAN_DURATION;
+      const burst = CONFIG.RASENGAN_BURST;
+
+      if (!rasengan.bursting && rasengan.age >= main) {
+        rasengan.bursting = true;
+        const ax = rasengan.anchor.x;
+        const ay = rasengan.anchor.y;
+        const speedRange = CONFIG.RASENGAN_BURST_SPEED_MAX - CONFIG.RASENGAN_BURST_SPEED_MIN;
+        for (let i = 0; i < rasengan.ring.length; i++) {
+          const r = rasengan.ring[i];
+          const x = ax + Math.cos(r.angle) * r.radius;
+          const y = ay + Math.sin(r.angle) * r.radius;
+          const speed = CONFIG.RASENGAN_BURST_SPEED_MIN + Math.random() * speedRange;
+          spawnParticle({
+            x: x, y: y,
+            vx: Math.cos(r.angle) * speed,
+            vy: Math.sin(r.angle) * speed,
+            life: burst,
+            hue: CONFIG.RASENGAN_HUE,
+            size: 2 + Math.random() * 2,
+            drag: 1,
+            kind: 'spark'
+          });
+        }
+        rasengan.ring.length = 0;
+      }
+
+      if (rasengan.bursting) {
+        if (rasengan.age >= main + burst) rasengan.active = false;
+        return;
+      }
+
+      const ax = rasengan.anchor.x;
+      const ay = rasengan.anchor.y;
+      for (let i = 0; i < rasengan.ring.length; i++) {
+        const r = rasengan.ring[i];
+        r.trail.unshift({
+          x: ax + Math.cos(r.angle) * r.radius,
+          y: ay + Math.sin(r.angle) * r.radius
+        });
+        if (r.trail.length > CONFIG.RASENGAN_TRAIL) r.trail.length = CONFIG.RASENGAN_TRAIL;
+        r.angle += r.omega * dt;
+      }
+    },
+
+    render(ctx) {
+      // After burst, the pool particles carry the visuals — nothing left
+      // for the effect itself to draw.
+      if (rasengan.bursting) return;
+
+      const cx = rasengan.anchor.x;
+      const cy = rasengan.anchor.y;
+      const pulse = 1 + CONFIG.RASENGAN_PULSE_AMP *
+        Math.sin(rasengan.age * CONFIG.RASENGAN_PULSE_FREQ);
+      const r0 = CONFIG.RASENGAN_RADIUS * pulse;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r0);
+      grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+      grad.addColorStop(0.4, 'rgba(120,220,255,0.55)');
+      grad.addColorStop(1, 'rgba(60,150,255,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'hsl(' + CONFIG.RASENGAN_HUE + ', 100%, 75%)';
+      const trailMax = CONFIG.RASENGAN_TRAIL;
+      for (let i = 0; i < rasengan.ring.length; i++) {
+        const r = rasengan.ring[i];
+        if (r.trail.length < 2) continue;
+        for (let j = 0; j < r.trail.length - 1; j++) {
+          const a = r.trail[j];
+          const b = r.trail[j + 1];
+          ctx.globalAlpha = (1 - j / trailMax) * 0.7;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+      }
+
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = 1;
+      for (let i = 0; i < rasengan.ring.length; i++) {
+        const r = rasengan.ring[i];
+        if (!r.trail.length) continue;
+        const h = r.trail[0];
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  };
+  effects.rasengan = rasengan;
 
   // ---------- Public API ----------
   function init(c) {
