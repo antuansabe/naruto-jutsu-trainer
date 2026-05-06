@@ -213,13 +213,57 @@
     };
   }
 
+  const JUTSU_PATTERNS = {
+    chidori:  ['tiger', 'hare', 'monkey'],
+    rasengan: ['ram', 'tiger', 'tiger']
+  };
+
+  function createSequenceTracker(opts) {
+    const onJutsu = (opts && opts.onJutsu) || (() => {});
+    const window = CONFIG.SEQUENCE_WINDOW_MS;
+    const buffer = [];
+
+    function push(sign, nowMs) {
+      if (!sign) return null;
+
+      while (buffer.length && (nowMs - buffer[0].t) > window) buffer.shift();
+      buffer.push({ sign, t: nowMs });
+
+      for (const name of Object.keys(JUTSU_PATTERNS)) {
+        const pattern = JUTSU_PATTERNS[name];
+        if (buffer.length < pattern.length) continue;
+        const offset = buffer.length - pattern.length;
+        let match = true;
+        for (let i = 0; i < pattern.length; i++) {
+          if (buffer[offset + i].sign !== pattern[i]) { match = false; break; }
+        }
+        if (match) {
+          buffer.length = 0;
+          onJutsu(name);
+          return name;
+        }
+      }
+      return null;
+    }
+
+    function reset() { buffer.length = 0; }
+
+    return {
+      push,
+      reset,
+      get buffer() { return buffer.map((e) => e.sign); }
+    };
+  }
+
   global.gestureClassifier = {
     CONFIG,
     LM,
     SIGN_TEMPLATES,
+    JUTSU_PATTERNS,
     analyzeFingers,
     classifyHand,
     createStabilizer,
+    createSequenceTracker,
     _internals: {
       clamp, vec, len, dot, angleDeg, handScale, geometricMean,
       extScore, longFingerScore, thumbScore, scoreSign
