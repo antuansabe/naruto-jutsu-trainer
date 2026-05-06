@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Naruto Jutsu Trainer</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --panel: #14181f;
+      --line: #232a36;
+      --text: #d8dee9;
+      --muted: #6b7585;
+      --accent: #4af;
+      --good: #66e08a;
+      --warn: #f5b94e;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+
+    header {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    header h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    header .status {
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #1d232c;
+      color: var(--muted);
+      border: 1px solid var(--line);
+    }
+    header .status.playing {
+      color: #001;
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: 1fr minmax(260px, 320px);
+      gap: 16px;
+      padding: 16px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    .stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .stage video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    .stage canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    .start-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(2px);
+    }
+    .start-overlay button {
+      padding: 12px 22px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #001;
+      background: var(--accent);
+      border: 0;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .start-overlay button:disabled {
+      background: var(--line);
+      color: var(--muted);
+      cursor: default;
+    }
+
+    aside.hud {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .hud h2 {
+      margin: 0 0 10px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .hud .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .hud .row .v {
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .hud .row .k {
+      color: var(--muted);
+    }
+    .hud .group {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+    }
+
+    .bars { display: grid; gap: 6px; }
+    .bar {
+      display: grid;
+      grid-template-columns: 56px 1fr 36px;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .bar label { color: var(--muted); }
+    .bar .track {
+      height: 6px;
+      background: #0e1118;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .bar .fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 80ms linear;
+    }
+    .bar .num {
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+      color: var(--text);
+    }
+
+    .seq {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--good);
+    }
+    .jutsu { color: var(--warn); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Naruto Jutsu Trainer</h1>
+    <div id="status" class="status">idle</div>
+  </header>
+
+  <main>
+    <div class="stage" id="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="effects"></canvas>
+      <div class="start-overlay" id="start-overlay">
+        <button id="start-btn">Start camera</button>
+      </div>
+    </div>
+
+    <aside class="hud">
+      <h2>Debug HUD</h2>
+      <div class="row"><span class="k">FPS</span><span class="v" id="hud-fps">--</span></div>
+      <div class="row"><span class="k">Top sign</span><span class="v" id="hud-sign">—</span></div>
+      <div class="row"><span class="k">Confidence</span><span class="v" id="hud-conf">0.00</span></div>
+      <div class="row"><span class="k">Confirmed</span><span class="v" id="hud-confirmed">—</span></div>
+
+      <div class="group">
+        <h2>Per-finger ext</h2>
+        <div class="bars">
+          <div class="bar" data-name="thumb"><label>thumb</label><div class="track"><div class="fill"></div></div><span class="num">0.00</span></div>
+          <div class="bar" data-name="index"><label>index</label><div class="track"><div class="fill"></div></div><span class="num">0.00</span></div>
+          <div class="bar" data-name="middle"><label>middle</label><div class="track"><div class="fill"></div></div><span class="num">0.00</span></div>
+          <div class="bar" data-name="ring"><label>ring</label><div class="track"><div class="fill"></div></div><span class="num">0.00</span></div>
+          <div class="bar" data-name="pinky"><label>pinky</label><div class="track"><div class="fill"></div></div><span class="num">0.00</span></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <h2>Sequence</h2>
+        <div class="row"><span class="k">Recent</span><span class="v seq" id="hud-seq">—</span></div>
+        <div class="row"><span class="k">Last jutsu</span><span class="v jutsu" id="hud-jutsu">—</span></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- MediaPipe Hands via CDN. Loaded synchronously so the inline script
+       below can rely on the global `Hands` constructor. -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="gestureClassifier.js"></script>
+  <script src="effectsEngine.js"></script>
+  <script>
+  (function () {
+    'use strict';
+
+    const videoEl = document.getElementById('video');
+    const canvas = document.getElementById('effects');
+    const startOverlay = document.getElementById('start-overlay');
+    const startBtn = document.getElementById('start-btn');
+    const statusEl = document.getElementById('status');
+
+    const hudFps = document.getElementById('hud-fps');
+    const hudSign = document.getElementById('hud-sign');
+    const hudConf = document.getElementById('hud-conf');
+    const hudConfirmed = document.getElementById('hud-confirmed');
+    const hudSeq = document.getElementById('hud-seq');
+    const hudJutsu = document.getElementById('hud-jutsu');
+
+    const FINGER_NAMES = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+    const fingerBars = {};
+    for (const name of FINGER_NAMES) {
+      const root = document.querySelector('[data-name="' + name + '"]');
+      fingerBars[name] = {
+        fill: root.querySelector('.fill'),
+        num: root.querySelector('.num')
+      };
+    }
+
+    if (typeof window.Hands === 'undefined') {
+      statusEl.textContent = 'mediapipe failed to load';
+      startBtn.disabled = true;
+      return;
+    }
+    if (!window.gestureClassifier || !window.effectsEngine) {
+      statusEl.textContent = 'modules failed to load';
+      startBtn.disabled = true;
+      return;
+    }
+
+    effectsEngine.init(canvas);
+
+    // Latest MediaPipe result, written from onResults and read by the RAF
+    // loop. We render with whatever is freshest — there's no need to block
+    // the loop on MediaPipe, which can take 20+ ms per frame.
+    let latest = { landmarks: null, classify: null };
+    let lastConfirmed = null;
+    let lastJutsu = null;
+    let mpProcessing = false;
+
+    const stabilizer = gestureClassifier.createStabilizer();
+    const sequencer = gestureClassifier.createSequenceTracker({
+      onJutsu(name) {
+        lastJutsu = name;
+        const anchor = computeAnchor(latest.landmarks);
+        if (anchor) {
+          effectsEngine.trigger(name, anchor);
+          // Plan §2.4: clear sequence buffer and stabilizer on trigger so
+          // the user starts the next jutsu fresh, not mid-state.
+          stabilizer.reset();
+        }
+      }
+    });
+
+    const hands = new Hands({
+      locateFile: (file) =>
+        'https://cdn.jsdelivr.net/npm/@mediapipe/hands/' + file
+    });
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.6,
+      minTrackingConfidence: 0.5
+    });
+    hands.onResults(onMpResults);
+
+    function onMpResults(results) {
+      const handsArr = results.multiHandLandmarks;
+      if (!handsArr || handsArr.length === 0) {
+        latest = { landmarks: null, classify: null };
+        return;
+      }
+      const lm = handsArr[0];
+      const classify = gestureClassifier.classifyHand(lm);
+      latest = { landmarks: lm, classify };
+
+      const now = performance.now();
+      const confirmed = stabilizer.push(
+        { sign: classify.sign, confidence: classify.confidence },
+        now
+      );
+      if (confirmed) {
+        lastConfirmed = confirmed;
+        sequencer.push(confirmed, now);
+      }
+    }
+
+    // Video is mirrored visually (selfie view) but the canvas isn't, so
+    // the HUD reads normally. We mirror landmark x ourselves so the effect
+    // anchor lands where the user perceives their hand.
+    function computeAnchor(lm) {
+      if (!lm) return null;
+      const c = lm[gestureClassifier.LM.MIDDLE_MCP];
+      if (!c) return null;
+      return {
+        x: (1 - c.x) * canvas.clientWidth,
+        y: c.y * canvas.clientHeight
+      };
+    }
+
+    async function startCamera() {
+      startBtn.disabled = true;
+      startBtn.textContent = 'starting…';
+      statusEl.textContent = 'requesting camera';
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: 1280, height: 720, facingMode: 'user' },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        await videoEl.play();
+        statusEl.textContent = 'loading model';
+        await hands.initialize();
+        startOverlay.style.display = 'none';
+        statusEl.textContent = 'ready';
+        lastNow = performance.now();
+        requestAnimationFrame(loop);
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = 'error: ' + (err && err.message ? err.message : err);
+        startBtn.disabled = false;
+        startBtn.textContent = 'retry';
+      }
+    }
+    startBtn.addEventListener('click', startCamera);
+
+    let lastNow = performance.now();
+    let fps = 0;
+    let fpsFrames = 0;
+    let fpsAccum = 0;
+
+    function loop(now) {
+      const dt = (now - lastNow) / 1000;
+      lastNow = now;
+
+      fpsAccum += dt;
+      fpsFrames += 1;
+      if (fpsAccum >= 0.5) {
+        fps = fpsFrames / fpsAccum;
+        fpsFrames = 0;
+        fpsAccum = 0;
+      }
+
+      // Single-flight: never queue more than one MediaPipe send. If a frame
+      // is still processing, we just skip — the next RAF will try again.
+      if (!mpProcessing && videoEl.readyState >= 2) {
+        mpProcessing = true;
+        hands.send({ image: videoEl })
+          .catch((e) => console.warn('hands.send', e))
+          .finally(() => { mpProcessing = false; });
+      }
+
+      effectsEngine.update(dt);
+      effectsEngine.render();
+      updateHud();
+
+      const playing = effectsEngine.isPlaying();
+      statusEl.textContent = playing ? (lastJutsu || 'jutsu') : 'ready';
+      statusEl.classList.toggle('playing', playing);
+
+      requestAnimationFrame(loop);
+    }
+
+    function updateHud() {
+      hudFps.textContent = fps > 0 ? fps.toFixed(0) : '--';
+
+      const c = latest.classify;
+      if (c) {
+        hudSign.textContent = c.sign || '—';
+        hudConf.textContent = c.confidence.toFixed(2);
+        if (c.fingers) {
+          for (const name of FINGER_NAMES) {
+            const f = c.fingers[name];
+            const ext = f && typeof f.ext === 'number' ? f.ext : 0;
+            fingerBars[name].fill.style.width = (ext * 100).toFixed(0) + '%';
+            fingerBars[name].num.textContent = ext.toFixed(2);
+          }
+        }
+      } else {
+        hudSign.textContent = '—';
+        hudConf.textContent = '0.00';
+        for (const name of FINGER_NAMES) {
+          fingerBars[name].fill.style.width = '0%';
+          fingerBars[name].num.textContent = '0.00';
+        }
+      }
+
+      hudConfirmed.textContent = lastConfirmed || '—';
+      const seq = sequencer.buffer;
+      hudSeq.textContent = seq.length ? seq.join(' → ') : '—';
+      hudJutsu.textContent = lastJutsu || '—';
+    }
+  })();
+  </script>
+</body>
+</html>
