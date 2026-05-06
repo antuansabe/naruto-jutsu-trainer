@@ -152,12 +152,74 @@
     };
   }
 
+  // Smooths per-frame classifications: a sign is "confirmed" only when it
+  // dominates the recent window (4 of 6 frames at 30 fps ≈ 200 ms) with a
+  // mean confidence above the per-frame floor. On confirmation the buffer
+  // is cleared so a sustained hold doesn't keep re-firing — the user must
+  // physically transition out and back in to repeat the same sign.
+  function createStabilizer() {
+    const window = CONFIG.STABILIZER_WINDOW;
+    const need = CONFIG.STABILIZER_VOTES_NEEDED;
+    const cooldown = CONFIG.STABILIZER_COOLDOWN_MS;
+    const minConf = CONFIG.SIGN_CONFIDENCE_MIN;
+
+    const buffer = [];
+    let lastSign = null;
+    let lastAt = 0;
+
+    function push(result, nowMs) {
+      buffer.push({ sign: result.sign, confidence: result.confidence });
+      if (buffer.length > window) buffer.shift();
+
+      const tally = {};
+      for (const r of buffer) {
+        if (!r.sign) continue;
+        const t = tally[r.sign] || (tally[r.sign] = { votes: 0, confSum: 0 });
+        t.votes++;
+        t.confSum += r.confidence;
+      }
+
+      let best = null;
+      for (const sign of Object.keys(tally)) {
+        const t = tally[sign];
+        const meanConf = t.confSum / t.votes;
+        if (t.votes < need || meanConf < minConf) continue;
+        if (!best ||
+            t.votes > best.votes ||
+            (t.votes === best.votes && meanConf > best.meanConf)) {
+          best = { sign, votes: t.votes, meanConf };
+        }
+      }
+
+      if (!best) return null;
+      if (best.sign === lastSign && (nowMs - lastAt) < cooldown) return null;
+
+      lastSign = best.sign;
+      lastAt = nowMs;
+      buffer.length = 0;
+      return best.sign;
+    }
+
+    function reset() {
+      buffer.length = 0;
+      lastSign = null;
+      lastAt = 0;
+    }
+
+    return {
+      push,
+      reset,
+      get current() { return lastSign; }
+    };
+  }
+
   global.gestureClassifier = {
     CONFIG,
     LM,
     SIGN_TEMPLATES,
     analyzeFingers,
     classifyHand,
+    createStabilizer,
     _internals: {
       clamp, vec, len, dot, angleDeg, handScale, geometricMean,
       extScore, longFingerScore, thumbScore, scoreSign
