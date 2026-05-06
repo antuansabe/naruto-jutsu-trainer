@@ -101,6 +101,20 @@
     return { ext, bent: 1 - ext, jointMin, abduction };
   }
 
+  const SIGN_TEMPLATES = {
+    tiger:  { thumb: 'ext',  index: 'bent', middle: 'bent', ring: 'bent', pinky: 'bent' },
+    hare:   { thumb: 'bent', index: 'ext',  middle: 'ext',  ring: 'bent', pinky: 'bent' },
+    monkey: { thumb: 'bent', index: 'bent', middle: 'bent', ring: 'bent', pinky: 'bent' },
+    ram:    { thumb: 'bent', index: 'ext',  middle: 'bent', ring: 'bent', pinky: 'ext'  }
+  };
+
+  const FINGER_NAMES = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+
+  function scoreSign(fingers, template) {
+    const perFinger = FINGER_NAMES.map((name) => fingers[name][template[name]]);
+    return geometricMean(perFinger);
+  }
+
   function analyzeFingers(lm) {
     return {
       thumb:  thumbScore(lm),
@@ -111,13 +125,42 @@
     };
   }
 
+  function classifyHand(landmarks) {
+    if (!landmarks || landmarks.length < 21) {
+      return { sign: null, confidence: 0, scores: {}, fingers: null };
+    }
+
+    const fingers = analyzeFingers(landmarks);
+    const scores = {};
+    for (const name of Object.keys(SIGN_TEMPLATES)) {
+      scores[name] = scoreSign(fingers, SIGN_TEMPLATES[name]);
+    }
+
+    const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+    const [topName, topScore] = ranked[0];
+    const runnerUp = ranked[1] ? ranked[1][1] : 0;
+
+    const accepted =
+      topScore >= CONFIG.SIGN_CONFIDENCE_MIN &&
+      (topScore - runnerUp) >= CONFIG.SIGN_MARGIN_MIN;
+
+    return {
+      sign: accepted ? topName : null,
+      confidence: topScore,
+      scores,
+      fingers
+    };
+  }
+
   global.gestureClassifier = {
     CONFIG,
     LM,
+    SIGN_TEMPLATES,
     analyzeFingers,
+    classifyHand,
     _internals: {
       clamp, vec, len, dot, angleDeg, handScale, geometricMean,
-      extScore, longFingerScore, thumbScore
+      extScore, longFingerScore, thumbScore, scoreSign
     }
   };
 })(typeof window !== 'undefined' ? window : globalThis);
