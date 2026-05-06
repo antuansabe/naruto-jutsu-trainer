@@ -63,9 +63,61 @@
     return Math.exp(s / values.length) - eps;
   }
 
+  function extScore(theta) {
+    const lo = CONFIG.LONG_FINGER_BENT_DEG;
+    const hi = CONFIG.LONG_FINGER_EXT_DEG;
+    return clamp((theta - lo) / (hi - lo), 0, 1);
+  }
+
+  function longFingerScore(lm, mcpIdx, pipIdx, tipIdx) {
+    const theta = angleDeg(lm[mcpIdx], lm[pipIdx], lm[tipIdx]);
+    const ext = extScore(theta);
+    return { ext, bent: 1 - ext, angle: theta };
+  }
+
+  // Thumb bends sideways, not forward, so PIP-angle alone is insufficient.
+  // Combine joint-angle (CMC-MCP-IP and MCP-IP-TIP) with abduction distance
+  // (thumb tip → index MCP, normalised by hand scale). Take the MIN so both
+  // signals must agree before declaring the thumb extended.
+  function thumbScore(lm) {
+    const a1 = angleDeg(lm[LM.THUMB_CMC], lm[LM.THUMB_MCP], lm[LM.THUMB_IP]);
+    const a2 = angleDeg(lm[LM.THUMB_MCP], lm[LM.THUMB_IP], lm[LM.THUMB_TIP]);
+    const jointMin = Math.min(a1, a2);
+    const jointExt = clamp(
+      (jointMin - CONFIG.LONG_FINGER_BENT_DEG) /
+        (CONFIG.THUMB_JOINT_EXT_DEG - CONFIG.LONG_FINGER_BENT_DEG),
+      0, 1
+    );
+
+    const scale = handScale(lm) || 1e-6;
+    const abduction = len(vec(lm[LM.THUMB_TIP], lm[LM.INDEX_MCP])) / scale;
+    const abdExt = clamp(
+      (abduction - CONFIG.THUMB_ABDUCTION_MIN) /
+        (CONFIG.THUMB_ABDUCTION_FULL - CONFIG.THUMB_ABDUCTION_MIN),
+      0, 1
+    );
+
+    const ext = Math.min(jointExt, abdExt);
+    return { ext, bent: 1 - ext, jointMin, abduction };
+  }
+
+  function analyzeFingers(lm) {
+    return {
+      thumb:  thumbScore(lm),
+      index:  longFingerScore(lm, LM.INDEX_MCP,  LM.INDEX_PIP,  LM.INDEX_TIP),
+      middle: longFingerScore(lm, LM.MIDDLE_MCP, LM.MIDDLE_PIP, LM.MIDDLE_TIP),
+      ring:   longFingerScore(lm, LM.RING_MCP,   LM.RING_PIP,   LM.RING_TIP),
+      pinky:  longFingerScore(lm, LM.PINKY_MCP,  LM.PINKY_PIP,  LM.PINKY_TIP)
+    };
+  }
+
   global.gestureClassifier = {
     CONFIG,
     LM,
-    _internals: { clamp, vec, len, dot, angleDeg, handScale, geometricMean }
+    analyzeFingers,
+    _internals: {
+      clamp, vec, len, dot, angleDeg, handScale, geometricMean,
+      extScore, longFingerScore, thumbScore
+    }
   };
 })(typeof window !== 'undefined' ? window : globalThis);
